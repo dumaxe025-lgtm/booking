@@ -1,0 +1,88 @@
+// api/book-appointment.js (Vercel Serverless Function)
+
+// The token and domain are securely pulled from Vercel's Environment Variables
+const SHOPIFY_ADMIN_ACCESS_TOKEN = process.env.SHOPIFY_ADMIN_ACCESS_TOKEN;
+const STORE_DOMAIN = process.env.STORE_DOMAIN; 
+const API_VERSION = '2023-10'; // Using a stable API version
+
+/**
+ * Vercel Serverless Function to handle the booking submission.
+ * 
+ * @param {object} req Vercel/Node.js request object.
+ * @param {object} res Vercel/Node.js response object.
+ */
+module.exports = async (req, res) => {
+    // 1. Set CORS Headers - IMPORTANT for cross-domain requests from Shopify
+    res.setHeader('Access-Control-Allow-Origin', '*'); // For production, change '*' to your Shopify store domain for better security
+    res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+
+    if (req.method === 'OPTIONS') {
+        // Handle CORS preflight requests
+        res.status(204).end();
+        return;
+    }
+
+    if (req.method !== 'POST') {
+        res.status(405).json({ success: false, message: 'Method Not Allowed' });
+        return;
+    }
+
+    // 2. Get data from the frontend form (Vercel automatically parses the JSON body)
+    const bookingData = req.body; 
+    const { date, first_name, last_name, email, phone_number, address } = bookingData;
+
+    // Basic Validation
+    if (!date || !email || !first_name) {
+        return res.status(400).json({ success: false, message: 'Missing required fields.' });
+    }
+
+    // 3. Prepare Metaobject Fields
+    const metaobjectFields = [
+        { key: 'date', value: date },
+        { key: 'first_name', value: first_name },
+        { key: 'last_name', value: last_name || '' },
+        { key: 'email', value: email },
+        { key: 'phone_number', value: phone_number ? phone_number.toString() : '' },
+        { key: 'address', value: address || '' },
+        { key: 'status', value: 'Pending' } // Set initial status
+    ];
+
+    // 4. Construct Admin API Payload for Metaobject Creation
+    const payload = {
+        metaobject: {
+            definition: 'appointment_booking', // Your Metaobject definition handle
+            fields: metaobjectFields
+        }
+    };
+
+    try {
+        // 5. CALL ADMIN API SECURELY
+        const apiEndpoint = `https://${STORE_DOMAIN}/admin/api/${API_VERSION}/metaobjects.json`;
+        
+        const response = await fetch(apiEndpoint, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                // *** SECURE USE OF THE TOKEN FROM VERCEL ENV VARS ***
+                'X-Shopify-Access-Token': SHOPIFY_ADMIN_ACCESS_TOKEN 
+            },
+            body: JSON.stringify(payload)
+        });
+
+        const result = await response.json();
+
+        if (!response.ok) {
+            console.error('Shopify API Error:', result.errors);
+            // Send a generic error message back to the frontend
+            return res.status(500).json({ success: false, message: 'Booking failed due to a server error.' });
+        }
+        
+        // 6. Success Response to the frontend
+        return res.status(200).json({ success: true, message: 'Appointment booked successfully.', metaobject_id: result.metaobject.id });
+
+    } catch (error) {
+        console.error('Server error during booking:', error);
+        return res.status(500).json({ success: false, message: 'Internal Server Error during processing.' });
+    }
+};
